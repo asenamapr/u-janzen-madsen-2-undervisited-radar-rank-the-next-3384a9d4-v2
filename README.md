@@ -1,58 +1,45 @@
-# Undervisited Radar: ensemble breakout ranker (v2)
+# Undervisited Radar v2 — shrink + feature ranker
 
-Ranks the games in one snapshot most likely to pass 100,000 visits within
-the next 30 days. Reads `/input/<id>.in`, writes `/output/<id>.out`
-(`{"ranked": [...]}`). Pure Python standard library, deterministic,
-~0.05 s per case (cap 2 s).
+Entri kedua untuk kompetisi Undervisited Radar: memilih game-game kecil
+(di bawah 25.000 kunjungan) yang paling mungkin menembus 100.000 kunjungan
+dalam 30 hari ke depan.
 
-## Method
+## Cara kerja
 
-Ensemble of three models, rank-averaged with equal weights (1, 1, 1):
+Tiap game diubah menjadi 28 fitur: level kunjungan (log total, hari
+terakhir, rata-rata 3 dan 7 hari), laju tumbuh yang dihitung dengan
+regresi log-linear yang tahan terhadap satu hari lonjakan, rasio paruh
+awal-akhir, seberapa besar lonjakan hari terakhir, usia game, apakah
+baru rilis, dan arah drift platform minggu itu (median laju game-game
+besar). Tiga fitur tambahan mengukur level peluncuran, laju kunjungan
+yang masih dibutuhkan untuk mencapai 100.000, dan fraksi hari aktif.
+Slope yang berisik disusutkan (shrink) kalau game hanya punya sedikit
+hari aktif, supaya game baru tidak dinilai berlebihan.
 
-1. **Logistic regression** on breakout (game passes 100k in 30 days).
-2. **Ridge regression** on log10(30-day future visits) → predicted total.
-3. **Decayed geometric extrapolation** of the recent level at the robust
-   growth rate.
+Tiga ramalan dibuat dari fitur-fitur itu: peluang breakout dari
+regresi logistik, total kunjungan prediksi dari regresi ridge, dan
+proyeksi geometrik dari level terakhir dengan laju yang meluruh.
+Ketiganya digabung lewat rata-rata peringkat (rank-average), lalu
+panjang daftar dipilih untuk memaksimalkan skor harapan di bawah
+peluang model sendiri — daftar pendek di minggu sepi, panjang di
+minggu ramai. Kalau drift platform sangat negatif dan tidak ada
+kandidat kuat, jawabannya daftar kosong.
 
-Per-game features: visit levels (log visits / last / 3-day / 7-day means),
-robust log-growth slopes (last-7-days excluding the spike day, full
-series, positive-days half ratio) **shrunk toward 0 when few positive
-days exist** (factor `npos/(npos+1.5)` — noisy few-point slopes are not
-trusted), log-linear fit R², last-day spike ratio (capped at 20),
-favourites share, session length, age, days with visits, launch flag and
-interactions, the week's platform drift, plus three new features in v2:
-`launch_level` (log mean positive daily visits), `need_rate` (log of how
-many times the current daily rate must multiply to break out),
-`pos_frac` (share of days with visits).
+## Validasi lokal (target)
 
-List length follows the expected score under the model's own breakout
-probabilities (short lists on quiet weeks, long lists on viral weeks).
-A nothing-broke-out gate outputs an empty list when platform drift is
-≤ −0.018 and no game looks like a breakout — the only answer that
-passes a nothing week.
+- 13 contoh latihan: 11/13 lolos, mean12 0.700
+- Leave-one-week-out (LOSO) jujur: 0.711, vs v1 0.696
+- Kasus p01 (0.387) dan p06 (0.393) masih gagal — keduanya minggu
+  dengan breakout yang sulit ditebak dari snapshot
 
-## Validation (12 public practice snapshots)
+## Perubahan vs v1
 
-- House scorer on all 13 examples: **11/13 passed, mean 0.700**
-  (v1: 12/13, 0.717). p01 improves 0.296 → 0.387; p06 drops 0.473 → 0.393.
-- Leave-one-week-out (honest per-fold refits): **mean 0.711, worst fold
-  0.387** (v1 honest LOSO: 0.696, worst fold 0.296). The gain is
-  consistent across two fitters (+0.015 / +0.021) but rests on 2–3 folds
-  after ~20 variants tested, so it is a small, possibly noisy edge — v2
-  trades a little training fit for a little generalization.
-- Baselines for reference: last-day ≈ 0.08, visits ≈ 0.05.
+- Slope (s7r, s14, halfr) dikalikan faktor shrink npos/(npos+1.5).
+- Tiga fitur baru: launch_level, need_rate, pos_frac.
+- Bobot kedua model di-fit ulang dengan fitur-fitur tersebut.
 
-## Changes vs v1
+## Menjalankan
 
-1. Slope shrinkage `npos/(npos+1.5)` applied to `s7r`, `s14`, `halfr`.
-2. Three new fitted features: `launch_level`, `need_rate`, `pos_frac`.
-3. Weights refit on all 12 practice snapshots (sklearn LR C=0.1,
-   Ridge α=0.1) and embedded as constants. Everything else identical
-   (ensemble 1/1/1, drift gate −0.018, STRONG_P 0.35, expected-score
-   length rule).
-
-## Run
-
-```sh
-python3 main.py /input/<id>.in /output/<id>.out
-```
+`python3 main.py` membaca `/input/<id>.in` dan menulis
+`/output/<id>.out`; atau `python3 main.py <input> <output>`.
+Standard library saja, deterministik.
